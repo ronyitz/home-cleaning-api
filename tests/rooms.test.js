@@ -11,6 +11,7 @@ const jwt = require("jsonwebtoken");
 const app = require("../src/app");
 const Room = require("../src/models/Room");
 const Task = require("../src/models/Task");
+const ROOM_TYPES = require("../src/constants/roomTypes");
 
 const mongoose = require("mongoose");
 const { MongoMemoryReplSet } = require("mongodb-memory-server");
@@ -59,6 +60,25 @@ async function signupMember(email, inviteCode) {
     .send({ email, password: "password", firstName: "Test", lastName: "Member", inviteCode });
   return response.body;
 }
+
+// "/types" must stay above "/:household" in roomRoutes.js - otherwise Express matches
+// "types" as a household id and this request fails in requireSameHousehold.
+describe("GET /api/rooms/types", () => {
+  it("returns 401 without a token", async () => {
+    const response = await request(app).get("/api/rooms/types");
+
+    expect(response.status).toBe(401);
+  });
+
+  it("returns the room types list", async () => {
+    const response = await request(app)
+      .get("/api/rooms/types")
+      .set("Authorization", `Bearer ${tokenFor(HOUSEHOLD_ID)}`);
+
+    expect(response.status).toBe(200);
+    expect(response.body).toEqual(ROOM_TYPES);
+  });
+});
 
 describe("GET /api/rooms/:household", () => {
   it("should return 401 without a token", async () => {

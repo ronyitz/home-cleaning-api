@@ -12,6 +12,7 @@ const Room = require("../src/models/Room");
 const Task = require("../src/models/Task");
 const TaskCompletion = require("../src/models/TaskCompletion");
 const User = require("../src/models/User");
+const { notificationQueue } = require("../src/queues/notificationQueue");
 
 const mongoose = require("mongoose");
 const { MongoMemoryReplSet } = require("mongodb-memory-server");
@@ -274,6 +275,12 @@ describe("PUT /api/tasks/:taskId", () => {
 });
 
 describe("PATCH /api/tasks/:taskId/complete", () => {
+  // notificationQueue.add is a jest.fn from the module mock - restoreAllMocks doesn't reset it,
+  // so clear its recorded calls before each test.
+  beforeEach(() => {
+    notificationQueue.add.mockClear();
+  });
+
   it("should return 404 when the task does not exist", async () => {
     const admin = await signupAdmin("admin@example.com", "MyHousehold");
     const missingId = new mongoose.Types.ObjectId();
@@ -327,6 +334,22 @@ describe("PATCH /api/tasks/:taskId/complete", () => {
     expect(completions[0].completedBy.toString()).toBe(user._id.toString());
   });
 
+  // The worker picks this job up and sends a push to the household's subscriptions.
+  it("should add one task-completed job with the household, task and user name", async () => {
+    const admin = await signupAdmin("admin@example.com", "MyHousehold");
+    const room = await createRoom(admin.token);
+    const task = await createTask(admin.token, room._id);
+    const response = await request(app).patch(`/api/tasks/${task._id}/complete`).set("Authorization", `Bearer ${admin.token}`);
+    expect(response.statusCode).toBe(200);
+
+    expect(notificationQueue.add).toHaveBeenCalledTimes(1);
+    expect(notificationQueue.add).toHaveBeenCalledWith("task-completed", {
+      householdId: admin.household,
+      title: "Kitchen - Dishes",
+      body: "המשימה בוצעה על ידי Test",
+    });
+  });
+
   // TaskCompletion.create fails inside the transaction, so the task update is rolled back too.
   it("should return 500 and leave the task unchanged when saving the completion fails", async () => {
     const admin = await signupAdmin("admin@example.com", "MyHousehold");
@@ -342,6 +365,8 @@ describe("PATCH /api/tasks/:taskId/complete", () => {
     const taskInDb = await Task.findById(task.body._id);
     expect(taskInDb.lastCompletedAt.toISOString()).toBe(oldDate.toISOString());
     expect(await TaskCompletion.countDocuments()).toBe(0);
+    // Nothing was completed, so nobody should be notified.
+    expect(notificationQueue.add).not.toHaveBeenCalled();
   });
 });
 
