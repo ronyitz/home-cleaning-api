@@ -52,6 +52,18 @@ services:
       test: ["CMD", "redis-cli", "ping"]
       interval: 5s
       retries: 5
+  
+  kafka:
+    image: apache/kafka:3.9.0
+    ports:
+      - "9092:9092"
+    # Keeps topics, messages and consumer offsets across `docker compose down`.
+    # Kafka writes to /tmp/kraft-combined-logs, which doesn't exist in the image, so a volume mounted
+    # there would be owned by root and the kafka user couldn't write to it. /tmp is writable by everyone,
+    # so the volume goes on /tmp and Kafka creates its folder inside it.
+    volumes:
+      - kafka-data:/tmp
 
 volumes:
   mongo-data:
+  kafka-data:

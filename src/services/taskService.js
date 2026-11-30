@@ -5,6 +5,7 @@ const ApiError = require("../utils/ApiError");
 const { notificationQueue } = require("../queues/notificationQueue");
 const mongoose = require("mongoose");
 const TaskCompletion = require("../models/TaskCompletion");
+const { publishEvent } = require("../events/eventPublisher");
 
 const DAY_IN_MS = 24 * 60 * 60 * 1000;
 
@@ -101,6 +102,12 @@ async function completeTask(taskId, userId) {
         session.endSession();
     }
     await notificationQueue.add("task-completed", { householdId: task.room.household.toString(), title: task.room.name + " - " + task.name, body: "המשימה בוצעה על ידי " + user.firstName });
+    await publishEvent({
+         type: "task.completed",
+         householdId: task.room.household,
+         actor: { id: user._id.toString(), name: user.firstName },
+        data: { taskId: task._id.toString(), taskName: task.name, roomId: task.room._id.toString(), roomName: task.room.name },
+    });
     return task;
 }
 

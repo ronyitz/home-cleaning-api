@@ -21,6 +21,7 @@
     "express": "^5.2.1",
     "ioredis": "^6.0.0",
     "jsonwebtoken": "^9.0.3",
+    "kafkajs": "^2.2.4",
     "mongoose": "^9.9.5",
     "pino": "^10.4.0",
     "pino-http": "^11.0.0",

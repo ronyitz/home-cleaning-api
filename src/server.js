@@ -28,6 +28,8 @@ const redisClient = require("./config/redis");
 const app = require("./app");
 const { registerSchedulers } = require("./queues/schedulers");
 const { startNotificationWorker } = require("./workers/notificationWorker");
+const { connectProducer } = require("./events/eventPublisher");
+const { startFeedConsumer } = require("./consumers/feedConsumer");
 
 const PORT = process.env.PORT || 3000;
 
@@ -38,6 +40,9 @@ async function startServer() {
 
     await redisClient.connect();
     logger.info("connected to Redis");
+
+    await connectProducer();
+    await startFeedConsumer();
 
     await registerSchedulers();
     startNotificationWorker();

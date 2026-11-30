@@ -130,6 +130,23 @@ function validateHistoryQuery(req, res, next) {
   next();
 }
 
+// GET /api/feed/:household — both query params are optional, but must be valid when sent.
+// limit is capped so one request can't pull the whole feed; before must be a real date,
+// otherwise new Date(before) is Invalid Date and the Mongo query fails with a 500.
+const FEED_MAX_LIMIT = 50;
+
+function validateFeedQuery(req, res, next) {
+  const { limit, before } = req.query;
+  if (limit !== undefined && (!Number.isInteger(Number(limit)) || limit < 1 || limit > FEED_MAX_LIMIT)) {
+    throw new ApiError(422, `limit must be a whole number between 1 and ${FEED_MAX_LIMIT}`);
+  }
+
+  if (before !== undefined && isNaN(new Date(before).getTime())) {
+    throw new ApiError(422, "before must be a valid date");
+  }
+  next();
+}
+
 // POST /api/ai/command — the text is sent to a paid model, so its length is capped.
 const AI_TEXT_MAX_LENGTH = 500;
 
@@ -141,4 +158,4 @@ function validateAiCommand(req, res, next) {
   next();
 }
 
-module.exports = { validateRoom, validateCreateTask, validateUpdateTask, validateSubscription, validateDeleteSubscription, validateObjectIdParam, validateReorderRooms, validateHistoryQuery, validateAiCommand };
+module.exports = { validateRoom, validateCreateTask, validateUpdateTask, validateSubscription, validateDeleteSubscription, validateObjectIdParam, validateReorderRooms, validateHistoryQuery, validateFeedQuery, validateAiCommand };
