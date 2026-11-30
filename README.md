@@ -1,6 +1,6 @@
 # Home Cleaning API
 
-REST API for a household cleaning app. Members of a household share rooms and recurring cleaning tasks, mark tasks as done, and get push notifications: when someone else completes a task, and as a scheduled digest of upcoming tasks. Every completion is saved to a history of who did what and when. Members can also report a task in free text (for example, in Hebrew, "I cleaned the toilet in Agam's bathroom"), and an LLM finds the matching task.
+REST API for a household cleaning app. Members of a household share rooms and recurring cleaning tasks, mark tasks as done, and get push notifications: when someone else completes a task, and as a scheduled digest of upcoming tasks. Every completion is saved to a history of who did what and when, and household activity (tasks and rooms added, completed or deleted) is streamed through Kafka into an activity feed. Members can also report a task in free text (for example, in Hebrew, "I cleaned the toilet in Agam's bathroom"), and an LLM finds the matching task.
 
 ## Live demo
 
@@ -20,6 +20,7 @@ REST API for a household cleaning app. Members of a household share rooms and re
 - **Database:** MongoDB with Mongoose, using transactions for multi-document writes
 - **Cache / rate limiting:** Redis
 - **Background jobs:** BullMQ on Redis (retries with exponential backoff, scheduled jobs)
+- **Event streaming:** Apache Kafka with kafkajs (Aiven in production, a single KRaft node in Docker Compose locally)
 - **Auth:** JWT, role-based authorization, household-level data isolation
 - **Notifications:** Web Push (VAPID)
 - **AI:** Claude API (Claude Haiku 5.5) with structured outputs, schema defined with Zod
@@ -39,7 +40,7 @@ cd home-cleaning-api
 docker compose up -d
 ```
 
-This starts three containers: the API, MongoDB and Redis. No `.env` file is needed.
+This starts the API, MongoDB, Redis and Kafka. No `.env` file is needed. The API in this setup runs without the activity feed (`KAFKA_ENABLED` is off); see [How the activity feed works](#how-the-activity-feed-works) to turn it on.
 
 - API: http://localhost:3001
 - Health check: http://localhost:3001/api/health
@@ -67,7 +68,7 @@ cp .env.example .env    # then fill in the values
 npm run dev
 ```
 
-The API runs on http://localhost:3000.
+The API runs on http://localhost:3000. Kafka is optional: without it, everything works except the activity feed.
 
 ## Tests
 
@@ -87,6 +88,7 @@ All routes are under `/api`. Full documentation is available in Swagger at `/api
 | Rooms | list, create, update, delete, reorder (create/update/delete are admin only) |
 | Tasks | list by household or room, create, update, complete, delete |
 | History | `GET /history/:household`: completions newest first, optional `?taskId=` and `?days=` filters |
+| Feed | `GET /feed/:household`: household activity newest first, optional `?limit=` (up to 50), `?since=` (a period) and `?before=` ("show more") |
 | Push | `GET /push/vapid-public-key`, `POST /push/subscribe`, `POST /push/unsubscribe` |
 | AI | `POST /ai/command`: finds the household tasks a free-text sentence says were completed |
 
@@ -118,6 +120,24 @@ A job scheduler adds a `daily-digest` job on a cron schedule (Israel time), whic
 
 The worker runs in the same process as the API, to fit Render's free tier.
 
+## How the activity feed works
+
+The feed shows what happened in the household ("Dana completed Floor mopping in the living room"). It is built from events on a Kafka topic, not written by the request itself:
+
+1. After a change is saved, the service publishes a fact to the `household-events` topic: `task.completed`, `task.created`, `task.deleted`, `room.created` or `room.deleted`. Each event has a unique `eventId`, who did it (`actor`) and when (`occurredAt`). Deleting a room publishes one `room.deleted` with how many tasks went with it, not one event per task.
+2. The household id is the message key, so all events of one household land in the same partition, in order.
+3. A consumer in the group `feed` reads the topic and writes one `FeedItem` per event to MongoDB. Kafka keeps the group's offset, so after a restart the consumer continues where it stopped.
+4. `GET /feed/:household` reads the feed items. Kafka is not involved in reading.
+
+Reliability:
+
+- **Read twice, written once:** a message can be delivered again after a crash (at-least-once). A unique index on `eventId` turns the second write into a no-op.
+- **Bad messages don't block the partition:** a message that isn't valid JSON, or that doesn't fit the model, is logged and skipped. A temporary error (for example, MongoDB unavailable) is thrown, so the same message is retried.
+- **Kafka is optional:** the server starts and listens first, then connects to Kafka in the background, and retries every minute if Kafka is unreachable. Until then, the API works without the feed.
+- **Known gap:** the change is saved to MongoDB first and the event is published after, as two separate writes. If Kafka is unreachable at that moment, that event is lost and the feed misses an item. The planned fix is the transactional Outbox pattern.
+
+Kafka is off unless `KAFKA_ENABLED=true`. To run the feed locally, start Kafka with `docker compose up -d kafka`, set `KAFKA_ENABLED=true` and `KAFKA_BROKERS=localhost:9092` in `.env`, and run the API with `npm run dev`. In production, the same code connects to Aiven over SSL with a SASL login and Aiven's CA certificate (`KAFKA_SASL_USERNAME`, `KAFKA_SASL_PASSWORD`, `KAFKA_CA_CERT`; see `.env.example`).
+
 ## How the AI command works
 
 `POST /ai/command` turns a free-text sentence into matching tasks. It only searches and never changes data:
@@ -141,18 +161,20 @@ Logs are structured JSON (pino), so a log service can search and filter them by 
 
 ```
 src/
-  config/        Redis client, logger
+  config/        Redis client, Kafka client, logger
   constants/     Shared constants (room types)
+  consumers/     Kafka consumers (the activity feed)
   controllers/   Request handlers (thin: read the request, call a service)
+  events/        Kafka producer and the household event types
   middleware/    Auth, validation, rate limiting, error handling
   models/        Mongoose schemas
   queues/        BullMQ notification queue and job schedulers
   routes/        Express routers
-  services/      Business logic (auth, rooms, tasks, history, push subscriptions, AI)
+  services/      Business logic (auth, rooms, tasks, history, feed, push subscriptions, AI)
   utils/         ApiError, invite code generator
   workers/       BullMQ worker that processes notification jobs
   app.js         Express app setup
-  server.js      Entry point (connects to MongoDB and Redis, starts the worker and the server)
+  server.js      Entry point (connects to MongoDB and Redis, starts the worker and the server, then Kafka)
 tests/           Jest + Supertest tests
 postman/         Postman collection (one file per request) and environments
 scripts/         One-off maintenance scripts

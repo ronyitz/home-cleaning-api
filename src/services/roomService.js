@@ -2,6 +2,7 @@ const Room = require("../models/Room");
 const Task = require("../models/Task");
 const ApiError = require("../utils/ApiError");
 const mongoose = require("mongoose");
+const { EVENT_TYPES, publishRoomEvent } = require("../events/householdEvents");
 
 const DAY_IN_MS = 24 * 60 * 60 * 1000;
 
@@ -26,7 +27,7 @@ async function updateRoom(roomId, { name, type }) {
 
 }
 
-async function createRoom({ name, type, tasks }, householdId) {
+async function createRoom({ name, type, tasks }, householdId, userId) {
     let room;
     const session = await mongoose.startSession();
     try {
@@ -41,6 +42,7 @@ async function createRoom({ name, type, tasks }, householdId) {
     } finally {
         session.endSession();
     }
+    await publishRoomEvent(EVENT_TYPES.ROOM_CREATED, { room, taskCount: tasks?.length ?? 0, actorId: userId });
     return room;
 }
 
@@ -60,14 +62,16 @@ async function createMultipleTasksForNewRoom(room, tasks, session) {
 }
 
 // Deletes a room and all its tasks
-async function deleteRoom(roomId) {
+async function deleteRoom(roomId, userId) {
     let room;
+    let deletedTasks = 0;
     const session = await mongoose.startSession();
     try {
         await session.withTransaction(async () => {
             room = await Room.findByIdAndDelete(roomId, { session });
             if (room) {
-                await Task.deleteMany({ room: room._id }, { session });
+                const result = await Task.deleteMany({ room: room._id }, { session });
+                deletedTasks = result.deletedCount;
             }
         });
     } finally {
@@ -76,6 +80,7 @@ async function deleteRoom(roomId) {
     if (!room) {
         throw new ApiError(404, "Room not found");
     }
+    await publishRoomEvent(EVENT_TYPES.ROOM_DELETED, { room, taskCount: deletedTasks, actorId: userId });
     return;
 }
 

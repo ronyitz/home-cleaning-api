@@ -130,19 +130,23 @@ function validateHistoryQuery(req, res, next) {
   next();
 }
 
-// GET /api/feed/:household — both query params are optional, but must be valid when sent.
-// limit is capped so one request can't pull the whole feed; before must be a real date,
-// otherwise new Date(before) is Invalid Date and the Mongo query fails with a 500.
+// GET /api/feed/:household — all query params (limit, before, since) are optional, but must be valid when sent.
+// limit is capped so one request can't pull the whole feed; before and since must be real dates,
+// otherwise new Date(...) is Invalid Date and the Mongo query fails with a 500.
 const FEED_MAX_LIMIT = 50;
 
 function validateFeedQuery(req, res, next) {
-  const { limit, before } = req.query;
+  const { limit, before, since } = req.query;
   if (limit !== undefined && (!Number.isInteger(Number(limit)) || limit < 1 || limit > FEED_MAX_LIMIT)) {
     throw new ApiError(422, `limit must be a whole number between 1 and ${FEED_MAX_LIMIT}`);
   }
 
   if (before !== undefined && isNaN(new Date(before).getTime())) {
     throw new ApiError(422, "before must be a valid date");
+  }
+
+  if (since !== undefined && isNaN(new Date(since).getTime())) {
+    throw new ApiError(422, "since must be a valid date");
   }
   next();
 }

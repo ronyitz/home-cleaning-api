@@ -37,6 +37,13 @@ const router = express.Router();
  *           type: string
  *           format: date-time
  *         description: Only items that happened before this time (the occurredAt of the last item already shown)
+ *       - in: query
+ *         name: since
+ *         required: false
+ *         schema:
+ *           type: string
+ *           format: date-time
+ *         description: Only items that happened at or after this time (e.g. a week ago, for "the last week")
  *     responses:
  *       200:
  *         description: List of feed items (type, actorName, objectName, roomName, extra, occurredAt)
@@ -45,7 +52,7 @@ const router = express.Router();
  *       403:
  *         description: Household of another user
  *       422:
- *         description: limit is not a whole number between 1 and 50, or before is not a valid date
+ *         description: limit is not a whole number between 1 and 50, or before or since is not a valid date
  */
 router.get("/:household", requireSameHousehold, validateFeedQuery, getFeed);
 

@@ -16,13 +16,13 @@ async function updateRoom(req, res) {
 
 // POST /api/rooms
 async function createRoom(req, res) {
-  const room = await roomService.createRoom(req.body, req.householdId);
+  const room = await roomService.createRoom(req.body, req.householdId, req.userId);
   res.status(201).json(room);
 }
 
 // DELETE /api/rooms/:id
 async function deleteRoom(req, res) {
-  await roomService.deleteRoom(req.params.id);
+  await roomService.deleteRoom(req.params.id, req.userId);
   res.status(200).json({ message: "Room deleted" });
 }
 

@@ -32,6 +32,20 @@ const { connectProducer } = require("./events/eventPublisher");
 const { startFeedConsumer } = require("./consumers/feedConsumer");
 
 const PORT = process.env.PORT || 3000;
+const KAFKA_RETRY_MS = 60 * 1000;
+
+// Kafka only powers the activity feed, so it must never stop the API from starting.
+// It starts after the server is listening (kafkajs retries can take a while), and if Kafka
+// is unreachable it logs a warning and tries again later. Until then events are not published.
+async function startKafka() {
+  try {
+    await connectProducer();
+    await startFeedConsumer();
+  } catch (err) {
+    logger.warn({ err, retryInMs: KAFKA_RETRY_MS }, "Kafka unavailable, running without the activity feed for now");
+    setTimeout(startKafka, KAFKA_RETRY_MS);
+  }
+}
 
 async function startServer() {
   try {
@@ -41,9 +55,6 @@ async function startServer() {
     await redisClient.connect();
     logger.info("connected to Redis");
 
-    await connectProducer();
-    await startFeedConsumer();
-
     await registerSchedulers();
     startNotificationWorker();
     logger.info("notification worker started");
@@ -51,6 +62,9 @@ async function startServer() {
     app.listen(PORT, () => {
       logger.info({ port: PORT }, "server running");
     });
+
+    // Not awaited: the API is already up, Kafka joins when it can.
+    startKafka();
   } catch (error) {
     logger.error({ err: error }, "server startup error");
     process.exit(1);

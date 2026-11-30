@@ -1,5 +1,6 @@
 const { kafka, TOPIC } = require("../config/kafka");
 const FeedItem = require("../models/FeedItem");
+const { EVENT_TYPES } = require("../events/householdEvents");
 const logger = require("../config/logger");
 
 // Turns a raw event from Kafka into a feed item (the shape of the FeedItem model).
@@ -16,8 +17,13 @@ function toFeedItem(event) {
   };
 
   switch (event.type) {
-    case "task.completed":
+    case EVENT_TYPES.TASK_COMPLETED:
+    case EVENT_TYPES.TASK_CREATED:
+    case EVENT_TYPES.TASK_DELETED:
       return { ...base, objectName: event.data.taskName, roomName: event.data.roomName };
+    case EVENT_TYPES.ROOM_CREATED:
+    case EVENT_TYPES.ROOM_DELETED:
+      return { ...base, objectName: event.data.roomName, extra: { taskCount: event.data.taskCount } };
     default:
       return null;
   }
@@ -26,14 +32,23 @@ function toFeedItem(event) {
 // Reads household-events as the consumer group "feed" and writes one FeedItem per event.
 // Kafka keeps the group's offset (bookmark) per partition: when eachMessage finishes, the offset moves on;
 // when it throws, the offset stays and the same message is read again (at-least-once).
+let running = false;
+
 async function startFeedConsumer() {
-  if (!kafka) return;
+  // Safe to call again after a failed start (server.js retries): it never starts a second consumer.
+  if (!kafka || running) return;
 
   const consumer = kafka.consumer({ groupId: "feed" });
-  await consumer.connect();
-  // fromBeginning only matters the first time, when the group has no offset yet:
-  // then the feed starts from the oldest event instead of only new ones.
-  await consumer.subscribe({ topic: TOPIC, fromBeginning: true });
+  try {
+    await consumer.connect();
+    // fromBeginning only matters the first time, when the group has no offset yet:
+    // then the feed starts from the oldest event instead of only new ones.
+    await consumer.subscribe({ topic: TOPIC, fromBeginning: true });
+  } catch (err) {
+    // Don't leave a half-connected consumer behind before the next try.
+    await consumer.disconnect().catch(() => {});
+    throw err;
+  }
 
   await consumer.run({
     eachMessage: async ({ partition, message }) => {
@@ -69,6 +84,7 @@ async function startFeedConsumer() {
   });
 
   // consumer.run returns right away; the consumer keeps reading in the background.
+  running = true;
   logger.info("feed consumer started");
 }
 

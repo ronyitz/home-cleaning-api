@@ -1,0 +1,5 @@
+$kind: http-request
+name: feed since
+url: "{{baseUrl}}/feed/{{household}}?since=2026-11-23T00:00:00.000Z"
+method: GET
+order: 2000

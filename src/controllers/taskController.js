@@ -14,7 +14,7 @@ async function getTasksPerRoom(req, res) {
 
 // POST /api/tasks
 async function createTask(req, res) {
-  const task = await taskService.createTask(req.body);
+  const task = await taskService.createTask(req.body, req.userId);
   res.status(201).json(task);
 }
 
@@ -32,7 +32,7 @@ async function completeTask(req, res) {
 
 // DELETE /api/tasks/:taskId
 async function deleteTask(req, res) {
-  await taskService.deleteTask(req.params.taskId);
+  await taskService.deleteTask(req.params.taskId, req.userId);
   res.json({ message: "Task deleted" });
 }
 
