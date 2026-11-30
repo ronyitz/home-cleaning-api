@@ -20,7 +20,7 @@ REST API for a household cleaning app. Members of a household share rooms and re
 - **Database:** MongoDB with Mongoose, using transactions for multi-document writes
 - **Cache / rate limiting:** Redis
 - **Background jobs:** BullMQ on Redis (retries with exponential backoff, scheduled jobs)
-- **Event streaming:** Apache Kafka with kafkajs (Aiven in production, a single KRaft node in Docker Compose locally)
+- **Event streaming:** Apache Kafka with kafkajs (a single KRaft node in Docker Compose locally, with support for managed Kafka on Aiven)
 - **Auth:** JWT, role-based authorization, household-level data isolation
 - **Notifications:** Web Push (VAPID)
 - **AI:** Claude API (Claude Haiku 5.5) with structured outputs, schema defined with Zod
@@ -136,7 +136,7 @@ Reliability:
 - **Kafka is optional:** the server starts and listens first, then connects to Kafka in the background, and retries every minute if Kafka is unreachable. Until then, the API works without the feed.
 - **Known gap:** the change is saved to MongoDB first and the event is published after, as two separate writes. If Kafka is unreachable at that moment, that event is lost and the feed misses an item. The planned fix is the transactional Outbox pattern.
 
-Kafka is off unless `KAFKA_ENABLED=true`. To run the feed locally, start Kafka with `docker compose up -d kafka`, set `KAFKA_ENABLED=true` and `KAFKA_BROKERS=localhost:9092` in `.env`, and run the API with `npm run dev`. In production, the same code connects to Aiven over SSL with a SASL login and Aiven's CA certificate (`KAFKA_SASL_USERNAME`, `KAFKA_SASL_PASSWORD`, `KAFKA_CA_CERT`; see `.env.example`).
+Kafka is off unless `KAFKA_ENABLED=true`. To run the feed locally, start Kafka with `docker compose up -d kafka`, set `KAFKA_ENABLED=true` and `KAFKA_BROKERS=localhost:9092` in `.env`, and run the API with `npm run dev`. To use managed Kafka instead, the same code connects to Aiven over SSL with a SASL login and Aiven's CA certificate (`KAFKA_SASL_USERNAME`, `KAFKA_SASL_PASSWORD`, `KAFKA_CA_CERT`; see `.env.example`).
 
 ## How the AI command works
 
