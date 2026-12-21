@@ -130,7 +130,7 @@ async function completeTask(taskId, userId) {
                 task.nextDueAt = new Date(now.getTime() + task.frequency * DAY_IN_MS);
                 await task.save({ session });
             }
-            await TaskCompletion.create([{ task: taskId, household: task.room.household, taskName: task.name, roomName: task.room.name, completedBy: user._id, completedAt: now }], { session });
+            await TaskCompletion.create([{ task: taskId, household: task.room.household, taskName: task.name, roomName: task.room.name, taskType: task.type ?? "recurring", completedBy: user._id, completedAt: now }], { session });
         });
     } finally {
         session.endSession();

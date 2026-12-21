@@ -21,6 +21,11 @@ const TaskCompletionSchema = new mongoose.Schema(
     roomName: {
       type: String,
     },
+    // copied like the names, because a one-time task is deleted when it is completed
+    taskType: {
+      type: String,
+      enum: ["recurring", "once"],
+    },
     completedBy: {
       type: mongoose.Schema.Types.ObjectId,
       ref: "User",

@@ -17,7 +17,15 @@ function publishTaskEvent(type, { task, room, actor, actorId }) {
     householdId: room.household,
     actor,
     actorId,
-    data: { taskId: task._id.toString(), taskName: task.name, roomId: room._id.toString(), roomName: room.name },
+    data: {
+      taskId: task._id.toString(),
+      taskName: task.name,
+      roomId: room._id.toString(),
+      roomName: room.name,
+      taskType: task.type,
+      // Only a one-time task has a due date worth showing; undefined is left out of the JSON.
+      dueDate: task.type === "once" ? task.nextDueAt : undefined,
+    },
   });
 }
 

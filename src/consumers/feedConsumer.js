@@ -19,8 +19,19 @@ function toFeedItem(event) {
   switch (event.type) {
     case EVENT_TYPES.TASK_COMPLETED:
     case EVENT_TYPES.TASK_CREATED:
-    case EVENT_TYPES.TASK_DELETED:
-      return { ...base, objectName: event.data.taskName, roomName: event.data.roomName };
+    case EVENT_TYPES.TASK_DELETED: {
+      // Events published before taskType existed have no data for extra, so they get none
+      // (the frontend treats a missing taskType as recurring).
+      const extra = {};
+      if (event.data.taskType) extra.taskType = event.data.taskType;
+      if (event.data.dueDate) extra.dueDate = event.data.dueDate;
+      return {
+        ...base,
+        objectName: event.data.taskName,
+        roomName: event.data.roomName,
+        extra: Object.keys(extra).length ? extra : undefined,
+      };
+    }
     case EVENT_TYPES.ROOM_CREATED:
     case EVENT_TYPES.ROOM_DELETED:
       return { ...base, objectName: event.data.roomName, extra: { taskCount: event.data.taskCount } };
