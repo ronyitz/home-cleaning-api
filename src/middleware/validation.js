@@ -4,6 +4,7 @@ const ROOM_TYPES = require("../constants/roomTypes");
 
 const ROOM_TYPE_VALUES = ROOM_TYPES.map((t) => t.value);
 const TASK_STATUS_VALUES = ["good", "middle", "bad"];
+const TASK_TYPE_VALUES = ["recurring", "once"];
 
 function validateRoom(req, res, next) {
   const { name, type } = req.body;
@@ -28,7 +29,7 @@ function validateRoom(req, res, next) {
 }
 
 function validateCreateTask(req, res, next) {
-  const { name, room, frequency, lastCompletedAt, status } = req.body;
+  const { name, room, frequency, lastCompletedAt, status, type, dueDate } = req.body;
 
   if (!name || typeof name !== "string" || !name.trim()) {
     throw new ApiError(422, "name is required and must be a non-empty string");
@@ -38,7 +39,20 @@ function validateCreateTask(req, res, next) {
     throw new ApiError(422, "room is required and must be a valid id");
   }
 
-  if (typeof frequency !== "number" || frequency < 1) {
+  if (type !== undefined && !TASK_TYPE_VALUES.includes(type)) {
+    throw new ApiError(422, `type must be one of: ${TASK_TYPE_VALUES.join(", ")}`);
+  }
+
+  // A one-time task has a due date instead of a frequency.
+  // status and lastCompletedAt only compute a recurring task's next due date, so they are rejected too.
+  if (type === "once") {
+    if (frequency !== undefined || status !== undefined || lastCompletedAt !== undefined) {
+      throw new ApiError(422, "frequency, status and lastCompletedAt are not allowed for a one-time task");
+    }
+    if (typeof dueDate !== "string" || isNaN(new Date(dueDate).getTime())) {
+      throw new ApiError(422, "dueDate is required for a one-time task and must be a valid date");
+    }
+  } else if (typeof frequency !== "number" || frequency < 1) {
     throw new ApiError(422, "frequency is required and must be a number >= 1");
   }
 
@@ -54,18 +68,24 @@ function validateCreateTask(req, res, next) {
 }
 
 function validateUpdateTask(req, res, next) {
-  const { name, frequency, status, lastCompletedAt } = req.body;
+  const { name, frequency, lastCompletedAt, type, dueDate } = req.body;
 
   if (!name || typeof name !== "string" || !name.trim()) {
     throw new ApiError(422, "name is required and must be a non-empty string");
   }
 
-  if (typeof frequency !== "number" || frequency < 1) {
+  // Only the shape of what was sent is checked here. Which fields fit the task depends on
+  // its type in the DB, so updateTask checks that after loading the task.
+  if (frequency !== undefined && (typeof frequency !== "number" || frequency < 1)) {
     throw new ApiError(422, "frequency is required and must be a number >= 1");
   }
 
-  if (status && !TASK_STATUS_VALUES.includes(status)) {
-    throw new ApiError(422, `status must be one of: ${TASK_STATUS_VALUES.join(", ")}`);
+  if (type !== undefined && !TASK_TYPE_VALUES.includes(type)) {
+    throw new ApiError(422, `type must be one of: ${TASK_TYPE_VALUES.join(", ")}`);
+  }
+
+  if (dueDate !== undefined && (typeof dueDate !== "string" || isNaN(new Date(dueDate).getTime()))) {
+    throw new ApiError(422, "dueDate must be a valid date");
   }
 
   if (lastCompletedAt !== undefined && (typeof lastCompletedAt !== "string" || isNaN(new Date(lastCompletedAt).getTime()))) {

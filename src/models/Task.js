@@ -11,9 +11,18 @@ const TaskSchema = new mongoose.Schema(
       ref: "Room",
       required: true,
     },
+    // "once" tasks are deleted when completed, so only recurring tasks need a frequency.
+    type: {
+      type: String,
+      enum: ["recurring", "once"],
+      default: "recurring",
+    },
     frequency: {
       type: Number,
-      required: true,
+      // A regular function (not an arrow) so `this` is the task document.
+      required: function func_isRecurring() {
+        return this.type !== "once";
+      },
       min: 1,
     },
     lastCompletedAt: {

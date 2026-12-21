@@ -31,39 +31,67 @@ async function getTasksPerRoom(roomId) {
     return Task.find({ room: roomId }).sort({ nextDueAt: 1 });
 }
 
-async function createTask({ name, room, frequency, status, lastCompletedAt, note }, userId) {
-    const roomExists = await Room.findById(room);
-    if (!roomExists) {
+async function createTask({ name, room, frequency, status, lastCompletedAt, note, type, dueDate }, userId) {
+    const existingRoom = await Room.findById(room);
+    if (!existingRoom) {
         throw new ApiError(404, "Room not found");
     }
 
-    let daysUntilDue;
-    if (status === "good") {
-        daysUntilDue = frequency;
-    } else if (status === "middle") {
-        daysUntilDue = Math.ceil(frequency / 2);
+    let taskFields;
+    if (type === "once") {
+        // A one-time task is due on the date the user picked, and has never been completed.
+        taskFields = { type, nextDueAt: new Date(dueDate) };
     } else {
-        daysUntilDue = 0;
+        let daysUntilDue;
+        if (status === "good") {
+            daysUntilDue = frequency;
+        } else if (status === "middle") {
+            daysUntilDue = Math.ceil(frequency / 2);
+        } else {
+            daysUntilDue = 0;
+        }
+
+        const completedAt = lastCompletedAt ? new Date(lastCompletedAt) : new Date();
+        taskFields = {
+            frequency,
+            lastCompletedAt: completedAt,
+            nextDueAt: new Date(completedAt.getTime() + daysUntilDue * DAY_IN_MS),
+        };
     }
 
-    const completedAt = lastCompletedAt ? new Date(lastCompletedAt) : new Date();
-
-    const task = await Task.create({
-        name,
-        room,
-        frequency,
-        lastCompletedAt : completedAt,
-        nextDueAt: new Date(completedAt.getTime() + daysUntilDue * DAY_IN_MS),
-        note,
-    });
-    await publishTaskEvent(EVENT_TYPES.TASK_CREATED, { task, room: roomExists, actorId: userId });
+    const task = await Task.create({ name, room, note, ...taskFields });
+    await publishTaskEvent(EVENT_TYPES.TASK_CREATED, { task, room: existingRoom, actorId: userId });
     return task;
 }
 
-async function updateTask(taskId, { name, frequency, lastCompletedAt, note }) {
+async function updateTask(taskId, { name, frequency, status, lastCompletedAt, note, type, dueDate }) {
     const existingTask = await Task.findById(taskId);
     if (!existingTask) {
         throw new ApiError(404, "Task not found");
+    }
+
+    // The type comes from the DB, not from the request: the client can't turn one kind into the other.
+    if (type !== undefined && type !== existingTask.type) {
+        throw new ApiError(422, "task type cannot be changed");
+    }
+
+    if (existingTask.type === "once") {
+        if (frequency !== undefined || status !== undefined || lastCompletedAt !== undefined) {
+            throw new ApiError(422, "frequency, status and lastCompletedAt are not allowed for a one-time task");
+        }
+        // Undefined fields are left out of the update, so a missing dueDate keeps the current one.
+        return Task.findByIdAndUpdate(
+            taskId,
+            { name, note, nextDueAt: dueDate ? new Date(dueDate) : undefined },
+            { returnDocument: "after", runValidators: true }
+        );
+    }
+
+    if (dueDate !== undefined) {
+        throw new ApiError(422, "dueDate is only allowed for a one-time task");
+    }
+    if (frequency === undefined) {
+        throw new ApiError(422, "frequency is required and must be a number >= 1");
     }
 
     const effectiveFrequency = frequency ?? existingTask.frequency;
@@ -94,10 +122,14 @@ async function completeTask(taskId, userId) {
     const session = await mongoose.startSession();
     try {
         await session.withTransaction(async () => {
-
-            task.lastCompletedAt = now;
-            task.nextDueAt = new Date(now.getTime() + task.frequency * DAY_IN_MS);
-            await task.save({ session });
+            if (task.type === "once") {
+                // Done for good: the history row below keeps the task and room names, so the task can go.
+                await Task.deleteOne({ _id: task._id }, { session });
+            } else {
+                task.lastCompletedAt = now;
+                task.nextDueAt = new Date(now.getTime() + task.frequency * DAY_IN_MS);
+                await task.save({ session });
+            }
             await TaskCompletion.create([{ task: taskId, household: task.room.household, taskName: task.name, roomName: task.room.name, completedBy: user._id, completedAt: now }], { session });
         });
     } finally {
