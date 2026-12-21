@@ -10,6 +10,12 @@ services:
     environment:
       MONGO_URI: mongodb://mongo:27017/cleaning?replicaSet=rs0
       REDIS_URL: redis://redis:6379
+      # Always the local Kafka, even when .env points to Aiven: otherwise this container joins
+      # production's consumer group and takes production's events. Empty values turn off login and TLS.
+      KAFKA_BROKERS: kafka:19092
+      KAFKA_SASL_USERNAME: ""
+      KAFKA_SASL_PASSWORD: ""
+      KAFKA_CA_CERT: ""
       JWT_SECRET: c57f3f0fe26f658a6c505cf54f6002c4531e95d41945f4dd507ab3317a452334099d884cf17eda62bcb1e0701eccffe25fdbb030dc086cfcbcbde700df85e7db
       ALLOWED_ORIGINS: ${ALLOWED_ORIGINS:-http://localhost:5173,http://localhost:5174}
     depends_on:
@@ -57,6 +63,23 @@ services:
     image: apache/kafka:3.9.0
     ports:
       - "9092:9092"
+    # Two addresses: localhost:9092 for a server run with `npm run dev` on this computer,
+    # kafka:19092 for the api container. A client connects, then uses the address the broker
+    # advertises, so a container that got "localhost" would look for Kafka inside itself.
+    # Setting any KAFKA_ variable replaces the image's default config, so all of it is listed here.
+    environment:
+      KAFKA_NODE_ID: 1
+      KAFKA_PROCESS_ROLES: broker,controller
+      KAFKA_LISTENERS: PLAINTEXT://:9092,INTERNAL://:19092,CONTROLLER://:9093
+      KAFKA_ADVERTISED_LISTENERS: PLAINTEXT://localhost:9092,INTERNAL://kafka:19092
+      KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: PLAINTEXT:PLAINTEXT,INTERNAL:PLAINTEXT,CONTROLLER:PLAINTEXT
+      KAFKA_INTER_BROKER_LISTENER_NAME: INTERNAL
+      KAFKA_CONTROLLER_LISTENER_NAMES: CONTROLLER
+      KAFKA_CONTROLLER_QUORUM_VOTERS: 1@localhost:9093
+      KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_MIN_ISR: 1
+      KAFKA_GROUP_INITIAL_REBALANCE_DELAY_MS: 0
     # Keeps topics, messages and consumer offsets across `docker compose down`.
     # Kafka writes to /tmp/kraft-combined-logs, which doesn't exist in the image, so a volume mounted
     # there would be owned by root and the kafka user couldn't write to it. /tmp is writable by everyone,
