@@ -66,6 +66,16 @@ async function createTask(token, roomId, name = "Dishes", lastCompletedAt) {
   return response.body;
 }
 
+// Creates a one-time task in the given room, due on 2026-12-25.
+// Returns the created task from the response.
+async function func_createOnceTask(token, roomId, name = "Hang a shelf") {
+  const response = await request(app)
+    .post("/api/tasks")
+    .send({ name, room: roomId, type: "once", dueDate: "2026-12-25T00:00:00.000Z" })
+    .set("Authorization", `Bearer ${token}`);
+  return response.body;
+}
+
 describe("GET /api/tasks/:household", () => {
   it("should return 403 for another household", async () => {
     const admin = await signupAdmin("admin@example.com", "MyHousehold");
@@ -207,6 +217,55 @@ describe("POST /api/tasks", () => {
   });
 });
 
+describe("POST /api/tasks (one-time task)", () => {
+  it("should return 201 and create a one-time task due on dueDate, with no frequency and not completed", async () => {
+    const admin = await signupAdmin("admin@example.com", "MyHousehold");
+    const room = await createRoom(admin.token);
+    const response = await request(app).post("/api/tasks").send({ name: "Hang a shelf", room: room._id, type: "once", dueDate: "2026-12-25T00:00:00.000Z" }).set("Authorization", `Bearer ${admin.token}`);
+    expect(response.statusCode).toBe(201);
+    expect(response.body.type).toBe("once");
+    expect(response.body.nextDueAt).toBe("2026-12-25T00:00:00.000Z");
+    expect(response.body.frequency).toBeUndefined();
+    expect(response.body.lastCompletedAt).toBeUndefined();
+    expect(await Task.countDocuments()).toBe(1);
+  });
+
+  // Missing, not a date, and not a string: none of them may create a task.
+  it("should return 422 when dueDate is missing or not a valid date string", async () => {
+    const admin = await signupAdmin("admin@example.com", "MyHousehold");
+    const room = await createRoom(admin.token);
+
+    for (const dueDate of [undefined, "abc", null, 5]) {
+      const response = await request(app).post("/api/tasks").send({ name: "Hang a shelf", room: room._id, type: "once", dueDate }).set("Authorization", `Bearer ${admin.token}`);
+      expect(response.statusCode).toBe(422);
+      expect(response.body.error.message).toBe("dueDate is required for a one-time task and must be a valid date");
+    }
+    expect(await Task.countDocuments()).toBe(0);
+  });
+
+  // These fields only compute a recurring task's next due date, so a one-time task rejects each of them.
+  it("should return 422 when frequency, status or lastCompletedAt is sent", async () => {
+    const admin = await signupAdmin("admin@example.com", "MyHousehold");
+    const room = await createRoom(admin.token);
+
+    for (const extra of [{ frequency: 7 }, { status: "good" }, { lastCompletedAt: "2026-12-01T00:00:00.000Z" }]) {
+      const response = await request(app).post("/api/tasks").send({ name: "Hang a shelf", room: room._id, type: "once", dueDate: "2026-12-25T00:00:00.000Z", ...extra }).set("Authorization", `Bearer ${admin.token}`);
+      expect(response.statusCode).toBe(422);
+      expect(response.body.error.message).toBe("frequency, status and lastCompletedAt are not allowed for a one-time task");
+    }
+    expect(await Task.countDocuments()).toBe(0);
+  });
+
+  it("should return 422 when type is not recurring or once", async () => {
+    const admin = await signupAdmin("admin@example.com", "MyHousehold");
+    const room = await createRoom(admin.token);
+    const response = await request(app).post("/api/tasks").send({ name: "Dishes", room: room._id, type: "weekly", frequency: 7, status: "good" }).set("Authorization", `Bearer ${admin.token}`);
+    expect(response.statusCode).toBe(422);
+    expect(response.body.error.message).toBe("type must be one of: recurring, once");
+    expect(await Task.countDocuments()).toBe(0);
+  });
+});
+
 describe("PUT /api/tasks/:taskId", () => {
   it("should return 422 when the name is missing or the frequency is invalid", async () => {
     const admin = await signupAdmin("admin@example.com", "MyHousehold");
@@ -271,6 +330,101 @@ describe("PUT /api/tasks/:taskId", () => {
 
     const unchanged = await Task.findById(created.body._id);
     expect(unchanged.lastCompletedAt.toISOString()).toBe("2026-01-01T00:00:00.000Z");
+  });
+});
+
+describe("PUT /api/tasks/:taskId (task types)", () => {
+  it("should return 200 and move a one-time task's due date", async () => {
+    const admin = await signupAdmin("admin@example.com", "MyHousehold");
+    const room = await createRoom(admin.token);
+    const task = await func_createOnceTask(admin.token, room._id);
+
+    const response = await request(app).put(`/api/tasks/${task._id}`).send({ name: "Hang two shelves", dueDate: "2026-12-30T00:00:00.000Z" }).set("Authorization", `Bearer ${admin.token}`);
+    expect(response.statusCode).toBe(200);
+    expect(response.body.name).toBe("Hang two shelves");
+    expect(response.body.nextDueAt).toBe("2026-12-30T00:00:00.000Z");
+    expect(response.body.type).toBe("once");
+  });
+
+  it("should return 200 and keep the due date when a one-time task is updated without dueDate", async () => {
+    const admin = await signupAdmin("admin@example.com", "MyHousehold");
+    const room = await createRoom(admin.token);
+    const task = await func_createOnceTask(admin.token, room._id);
+
+    const response = await request(app).put(`/api/tasks/${task._id}`).send({ name: "Hang two shelves" }).set("Authorization", `Bearer ${admin.token}`);
+    expect(response.statusCode).toBe(200);
+    expect(response.body.nextDueAt).toBe("2026-12-25T00:00:00.000Z");
+  });
+
+  it("should return 422 when frequency, status or lastCompletedAt is sent for a one-time task", async () => {
+    const admin = await signupAdmin("admin@example.com", "MyHousehold");
+    const room = await createRoom(admin.token);
+    const task = await func_createOnceTask(admin.token, room._id);
+
+    for (const extra of [{ frequency: 7 }, { status: "good" }, { lastCompletedAt: "2026-12-01T00:00:00.000Z" }]) {
+      const response = await request(app).put(`/api/tasks/${task._id}`).send({ name: "Hang a shelf", ...extra }).set("Authorization", `Bearer ${admin.token}`);
+      expect(response.statusCode).toBe(422);
+      expect(response.body.error.message).toBe("frequency, status and lastCompletedAt are not allowed for a one-time task");
+    }
+    const unchanged = await Task.findById(task._id);
+    expect(unchanged.frequency).toBeUndefined();
+  });
+
+  it("should return 422 and keep the task unchanged when the type is changed", async () => {
+    const admin = await signupAdmin("admin@example.com", "MyHousehold");
+    const room = await createRoom(admin.token);
+    const onceTask = await func_createOnceTask(admin.token, room._id);
+    const recurringTask = await createTask(admin.token, room._id);
+
+    const response = await request(app).put(`/api/tasks/${onceTask._id}`).send({ name: "Hang a shelf", type: "recurring", frequency: 7 }).set("Authorization", `Bearer ${admin.token}`);
+    expect(response.statusCode).toBe(422);
+    expect(response.body.error.message).toBe("task type cannot be changed");
+
+    const response2 = await request(app).put(`/api/tasks/${recurringTask._id}`).send({ name: "Dishes", type: "once", dueDate: "2026-12-25T00:00:00.000Z" }).set("Authorization", `Bearer ${admin.token}`);
+    expect(response2.statusCode).toBe(422);
+    expect(response2.body.error.message).toBe("task type cannot be changed");
+
+    expect((await Task.findById(onceTask._id)).type).toBe("once");
+    expect((await Task.findById(recurringTask._id)).type).toBe("recurring");
+  });
+
+  it("should return 422 when a recurring task gets a dueDate or no frequency", async () => {
+    const admin = await signupAdmin("admin@example.com", "MyHousehold");
+    const room = await createRoom(admin.token);
+    const task = await createTask(admin.token, room._id);
+
+    const response = await request(app).put(`/api/tasks/${task._id}`).send({ name: "Dishes", frequency: 7, dueDate: "2026-12-25T00:00:00.000Z" }).set("Authorization", `Bearer ${admin.token}`);
+    expect(response.statusCode).toBe(422);
+    expect(response.body.error.message).toBe("dueDate is only allowed for a one-time task");
+
+    const response2 = await request(app).put(`/api/tasks/${task._id}`).send({ name: "Dishes" }).set("Authorization", `Bearer ${admin.token}`);
+    expect(response2.statusCode).toBe(422);
+    expect(response2.body.error.message).toBe("frequency is required and must be a number >= 1");
+  });
+
+  it("should return 422 when dueDate is not a valid date", async () => {
+    const admin = await signupAdmin("admin@example.com", "MyHousehold");
+    const room = await createRoom(admin.token);
+    const task = await func_createOnceTask(admin.token, room._id);
+
+    const response = await request(app).put(`/api/tasks/${task._id}`).send({ name: "Hang a shelf", dueDate: "abc" }).set("Authorization", `Bearer ${admin.token}`);
+    expect(response.statusCode).toBe(422);
+    expect(response.body.error.message).toBe("dueDate must be a valid date");
+  });
+
+  // An unknown type is stopped by the validation, before updateTask loads the task.
+  it("should return 422 and keep the task unchanged when type is not recurring or once", async () => {
+    const admin = await signupAdmin("admin@example.com", "MyHousehold");
+    const room = await createRoom(admin.token);
+    const task = await createTask(admin.token, room._id);
+
+    const response = await request(app).put(`/api/tasks/${task._id}`).send({ name: "Floor", type: "unknownType", frequency: 3 }).set("Authorization", `Bearer ${admin.token}`);
+    expect(response.statusCode).toBe(422);
+    expect(response.body.error.message).toBe("type must be one of: recurring, once");
+
+    const unchanged = await Task.findById(task._id);
+    expect(unchanged.name).toBe("Dishes");
+    expect(unchanged.type).toBe("recurring");
   });
 });
 
@@ -366,6 +520,65 @@ describe("PATCH /api/tasks/:taskId/complete", () => {
     expect(taskInDb.lastCompletedAt.toISOString()).toBe(oldDate.toISOString());
     expect(await TaskCompletion.countDocuments()).toBe(0);
     // Nothing was completed, so nobody should be notified.
+    expect(notificationQueue.add).not.toHaveBeenCalled();
+  });
+});
+
+describe("PATCH /api/tasks/:taskId/complete (one-time task)", () => {
+  beforeEach(() => {
+    notificationQueue.add.mockClear();
+  });
+
+  it("should return 200, delete the task and keep one history row with its names", async () => {
+    const admin = await signupAdmin("admin@example.com", "MyHousehold");
+    const room = await createRoom(admin.token);
+    const task = await func_createOnceTask(admin.token, room._id);
+
+    const response = await request(app).patch(`/api/tasks/${task._id}/complete`).set("Authorization", `Bearer ${admin.token}`);
+    expect(response.statusCode).toBe(200);
+    expect(await Task.findById(task._id)).toBeNull();
+
+    const completions = await TaskCompletion.find({ task: task._id });
+    expect(completions).toHaveLength(1);
+    expect(completions[0].taskName).toBe("Hang a shelf");
+    expect(completions[0].roomName).toBe("Kitchen");
+    // The household is still told, like for any completed task.
+    expect(notificationQueue.add).toHaveBeenCalledTimes(1);
+  });
+
+  // Double click, or two members completing it together: the second request finds no task.
+  it("should return 404 when the one-time task is completed a second time", async () => {
+    const admin = await signupAdmin("admin@example.com", "MyHousehold");
+    const room = await createRoom(admin.token);
+    const task = await func_createOnceTask(admin.token, room._id);
+
+    await request(app).patch(`/api/tasks/${task._id}/complete`).set("Authorization", `Bearer ${admin.token}`);
+    const response = await request(app).patch(`/api/tasks/${task._id}/complete`).set("Authorization", `Bearer ${admin.token}`);
+    expect(response.statusCode).toBe(404);
+    expect(await TaskCompletion.countDocuments()).toBe(1);
+  });
+
+  // The unique index is on room + name, so a kept task would block creating it again.
+  it("should allow creating a task with the same name in the same room after completion", async () => {
+    const admin = await signupAdmin("admin@example.com", "MyHousehold");
+    const room = await createRoom(admin.token);
+    const task = await func_createOnceTask(admin.token, room._id);
+    await request(app).patch(`/api/tasks/${task._id}/complete`).set("Authorization", `Bearer ${admin.token}`);
+
+    const again = await request(app).post("/api/tasks").send({ name: "Hang a shelf", room: room._id, type: "once", dueDate: "2026-12-30T00:00:00.000Z" }).set("Authorization", `Bearer ${admin.token}`);
+    expect(again.statusCode).toBe(201);
+  });
+
+  // TaskCompletion.create fails inside the transaction, so the delete is rolled back too.
+  it("should return 500 and keep the task when saving the completion fails", async () => {
+    const admin = await signupAdmin("admin@example.com", "MyHousehold");
+    const room = await createRoom(admin.token);
+    const task = await func_createOnceTask(admin.token, room._id);
+
+    jest.spyOn(TaskCompletion, "create").mockRejectedValueOnce(new Error("database failure"));
+    const response = await request(app).patch(`/api/tasks/${task._id}/complete`).set("Authorization", `Bearer ${admin.token}`);
+    expect(response.statusCode).toBe(500);
+    expect(await Task.findById(task._id)).not.toBeNull();
     expect(notificationQueue.add).not.toHaveBeenCalled();
   });
 });
